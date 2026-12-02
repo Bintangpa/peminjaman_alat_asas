@@ -89,9 +89,17 @@
                     <span>Stock Opname</span>
                 </a>
                 @if ($isAdmin)
+                    <a href="{{ route('admin.laporan.index') }}" class="nav-link {{ request()->routeIs('admin.laporan.*') ? 'active' : '' }}">
+                        <x-icon name="bar-chart" />
+                        <span>Laporan</span>
+                    </a>
                     <a href="{{ route('admin.logs.index') }}" class="nav-link {{ request()->routeIs('admin.logs.*') ? 'active' : '' }}">
                         <x-icon name="history" />
                         <span>Log Aktivitas</span>
+                    </a>
+                    <a href="{{ route('admin.backup.index') }}" class="nav-link {{ request()->routeIs('admin.backup.*') ? 'active' : '' }}">
+                        <x-icon name="database" />
+                        <span>Backup &amp; Restore SQL</span>
                     </a>
                 @endif
             @endif

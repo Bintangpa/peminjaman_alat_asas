@@ -135,8 +135,27 @@
                                     </form>
                                     <button type="button" class="btn btn-sm btn-danger" onclick="openRejectModal({{ $row->id_peminjaman }})">Tolak</button>
                                 @elseif ($row->status === 'disetujui')
-                                    <button type="button" class="btn btn-sm btn-outline" onclick="openAttachUnitModal({{ $row->id_peminjaman }}, '{{ $row->nama_alat }}')">Scan Unit</button>
-                                    <button type="button" class="btn btn-sm btn-primary" onclick="openReturnModal({{ $row->id_peminjaman }}, '{{ $row->nama_alat }}')">Proses Kembali</button>
+                                    @php
+                                        $returnPayload = [
+                                            'id' => $row->id_peminjaman,
+                                            'peminjam' => $row->nama_peminjam,
+                                            'alat' => $row->nama_alat,
+                                            'kode_alat' => $row->kode_alat,
+                                            'jumlah' => (int) $row->jumlah,
+                                            'tgl_pinjam' => \Carbon\Carbon::parse($row->tgl_pinjam)->format('Y-m-d'),
+                                            'tgl_pinjam_fmt' => \Carbon\Carbon::parse($row->tgl_pinjam)->format('d/m/Y'),
+                                            'tgl_rencana' => \Carbon\Carbon::parse($row->tgl_kembali_rencana)->format('Y-m-d'),
+                                            'tgl_rencana_fmt' => \Carbon\Carbon::parse($row->tgl_kembali_rencana)->format('d/m/Y'),
+                                            'units' => $unitsForLoan->pluck('kode_aset')->values()->all(),
+                                        ];
+                                    @endphp
+                                    <button type="button" class="btn btn-sm btn-outline" onclick="openAttachUnitModal({{ $row->id_peminjaman }}, '{{ addslashes($row->nama_alat) }}')">Scan Unit</button>
+                                    <button type="button" class="btn btn-sm btn-primary" data-loan='@json($returnPayload)' onclick="openReturnModal(this)">Proses Kembali</button>
+                                @elseif ($row->status === 'dikembalikan')
+                                    <a href="{{ route('admin.peminjaman.nota', $row->id_peminjaman) }}" class="btn btn-sm btn-outline">
+                                        <x-icon name="file-text" size="14" />
+                                        <span>Nota</span>
+                                    </a>
                                 @else
                                     <span class="text-muted">-</span>
                                 @endif
@@ -188,11 +207,12 @@
         <form method="POST" id="returnForm">
             @csrf
             <div class="card-body">
-                <p id="returnInfo" class="text-muted" style="margin-top: 0;"></p>
+                <div id="returnDetailBox" style="border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface-muted); margin-bottom: 14px; font-size: 13px;"></div>
                 <div class="form-group">
                     <label class="form-label" for="tgl_kembali">Tanggal Kembali Aktual *</label>
-                    <input type="date" id="tgl_kembali" name="tgl_kembali" class="form-control" value="{{ now()->toDateString() }}" required>
+                    <input type="date" id="tgl_kembali" name="tgl_kembali" class="form-control" value="{{ now()->toDateString() }}" required onchange="updateFinePreview()" oninput="updateFinePreview()">
                 </div>
+                <div id="returnFinePreview" class="alert" style="margin-bottom: 14px; font-size: 13px;"></div>
                 <div class="form-group">
                     <label class="form-label" for="kondisi_kembali">Kondisi Alat Saat Kembali *</label>
                     <select id="kondisi_kembali" name="kondisi_kembali" class="form-control" required>
@@ -254,11 +274,66 @@
         document.getElementById('rejectModal').classList.add('open');
     }
 
-    function openReturnModal(id, namaAlat) {
+    let activeReturnLoan = null;
+
+    function openReturnModal(btn) {
+        const loan = JSON.parse(btn.getAttribute('data-loan'));
+        activeReturnLoan = loan;
+
         const form = document.getElementById('returnForm');
-        form.action = "{{ url('/admin/peminjaman') }}/" + id + "/return";
-        document.getElementById('returnInfo').textContent = 'Peminjaman #' + id + ' — ' + namaAlat + '. Denda otomatis dihitung oleh fungsi fn_hitung_denda (Rp 2.000/hari/unit).';
+        form.action = "{{ url('/admin/peminjaman') }}/" + loan.id + "/return";
+
+        const unitsText = loan.units && loan.units.length > 0
+            ? loan.units.join(', ')
+            : 'Tidak ada unit spesifik tertaut';
+
+        const box = document.getElementById('returnDetailBox');
+        box.innerHTML = '';
+        const rows = [
+            ['ID Peminjaman', '#' + loan.id],
+            ['Peminjam', loan.peminjam],
+            ['Alat', loan.alat + ' (' + loan.kode_alat + ')'],
+            ['Unit Fisik', unitsText],
+            ['Jumlah', loan.jumlah + ' unit'],
+            ['Periode Pinjam', loan.tgl_pinjam_fmt + ' s/d ' + loan.tgl_rencana_fmt],
+        ];
+        rows.forEach(([label, value]) => {
+            const line = document.createElement('div');
+            line.style.display = 'flex';
+            line.style.justifyContent = 'space-between';
+            line.style.gap = '8px';
+            line.style.padding = '2px 0';
+            const k = document.createElement('span');
+            k.className = 'text-muted';
+            k.textContent = label + ':';
+            const v = document.createElement('strong');
+            v.textContent = value;
+            line.appendChild(k);
+            line.appendChild(v);
+            box.appendChild(line);
+        });
+
+        updateFinePreview();
         document.getElementById('returnModal').classList.add('open');
+    }
+
+    function updateFinePreview() {
+        const el = document.getElementById('returnFinePreview');
+        const tglEl = document.getElementById('tgl_kembali');
+        if (!el || !tglEl || !activeReturnLoan || !tglEl.value) return;
+
+        const rencana = new Date(activeReturnLoan.tgl_rencana + 'T00:00:00');
+        const aktual = new Date(tglEl.value + 'T00:00:00');
+        const diffDays = Math.max(0, Math.round((aktual - rencana) / (1000 * 60 * 60 * 24)));
+        const denda = diffDays * activeReturnLoan.jumlah * 2000;
+
+        if (diffDays > 0) {
+            el.className = 'alert alert-danger';
+            el.innerHTML = '<strong>Terlambat ' + diffDays + ' hari</strong> · Estimasi denda: <strong>Rp ' + denda.toLocaleString('id-ID') + '</strong> (' + diffDays + ' hari × ' + activeReturnLoan.jumlah + ' unit × Rp 2.000)';
+        } else {
+            el.className = 'alert alert-success';
+            el.innerHTML = '<strong>Tepat Waktu</strong> · Tidak ada denda keterlambatan (Rp 0).';
+        }
     }
 
     function closeModals() {

@@ -9,8 +9,10 @@ use App\Models\KodeAsetCounter;
 use App\Models\LogAktivitas;
 use App\Models\Opname;
 use App\Models\User;
+use App\Services\DatabaseBackupService;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
 class AdminDashboardTest extends TestCase
@@ -299,6 +301,71 @@ class AdminDashboardTest extends TestCase
             Opname::where('id_opname', '>', $maxOpnameId)->delete();
             AlatUnit::whereIn('id_unit', $createdUnitIds)->delete();
             KodeAsetCounter::where('prefix', 'PC')->update(['last_number' => $prevPcCounter]);
+            LogAktivitas::where('id_log', '>', $maxLogId)->delete();
+        }
+    }
+
+    public function test_admin_laporan_and_sql_backup(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $petugas = User::where('role', 'petugas')->firstOrFail();
+        $maxLogId = (int) LogAktivitas::max('id_log');
+        $backupService = app(DatabaseBackupService::class);
+        $beforeBackups = collect($backupService->listBackups())->pluck('name')->all();
+
+        try {
+            // Non-admin blocked from laporan & backup
+            $this->actingAs($petugas);
+            $this->get('/admin/laporan')->assertForbidden();
+            $this->get('/admin/backup')->assertForbidden();
+
+            $this->actingAs($admin);
+
+            // Laporan peminjaman, inventaris, print & CSV export
+            $this->get('/admin/laporan?jenis=peminjaman')
+                ->assertOk()
+                ->assertSee('Laporan Peminjaman');
+
+            $this->get('/admin/laporan?jenis=inventaris')
+                ->assertOk()
+                ->assertSee('Laptop Praktik');
+
+            $this->get('/admin/laporan/print?jenis=peminjaman')
+                ->assertOk()
+                ->assertSee('SMK PGRI 2 PONOROGO');
+
+            $csvResp = $this->get('/admin/laporan/export-csv?jenis=inventaris');
+            $csvResp->assertOk();
+            $this->assertStringContainsString('text/csv', (string) $csvResp->headers->get('Content-Type'));
+            $this->assertStringContainsString('Laptop Praktik', $csvResp->streamedContent());
+
+            // Backup page, download-now, store, download, and delete
+            $this->get('/admin/backup')
+                ->assertOk()
+                ->assertSee('Backup & Restore Database');
+
+            $dlNow = $this->get('/admin/backup/download-now');
+            $dlNow->assertOk();
+            $this->assertStringContainsString('CREATE TABLE `alat`', $dlNow->getContent());
+            $this->assertStringContainsString('v_inventaris_alat', $dlNow->getContent());
+
+            $this->post('/admin/backup')->assertRedirect()->assertSessionHas('success');
+
+            $afterBackups = collect($backupService->listBackups())->pluck('name')->all();
+            $createdFiles = array_values(array_diff($afterBackups, $beforeBackups));
+            $this->assertNotEmpty($createdFiles);
+
+            $file = $createdFiles[0];
+            $this->get("/admin/backup/{$file}/download")->assertOk();
+            $this->delete("/admin/backup/{$file}")->assertRedirect()->assertSessionHas('success');
+        } finally {
+            $afterBackups = collect($backupService->listBackups())->pluck('name')->all();
+            foreach (array_diff($afterBackups, $beforeBackups) as $leftover) {
+                $path = $backupService->resolveBackupPath($leftover);
+                if (File::exists($path)) {
+                    File::delete($path);
+                }
+            }
             LogAktivitas::where('id_log', '>', $maxLogId)->delete();
         }
     }

@@ -228,9 +228,31 @@ class PeminjamanController extends Controller
         $terlambat = (int) ($row->hari_terlambat ?? 0);
         $denda = number_format((float) ($row->denda ?? 0), 0, ',', '.');
 
-        return back()->with(
-            'success',
-            "Pengembalian peminjaman #{$id} berhasil diproses. Terlambat: {$terlambat} hari, Denda: Rp {$denda}."
-        );
+        return redirect()
+            ->route('admin.peminjaman.nota', $id)
+            ->with(
+                'success',
+                "Pengembalian peminjaman #{$id} berhasil diproses. Terlambat: {$terlambat} hari, Denda: Rp {$denda}."
+            );
+    }
+
+    public function nota(int $id): View
+    {
+        $peminjaman = Peminjaman::with([
+            'peminjam',
+            'petugas',
+            'alat.kategori',
+            'pengembalian.petugas',
+            'peminjamanUnits.unit',
+        ])->findOrFail($id);
+
+        if ($peminjaman->status !== 'dikembalikan' || ! $peminjaman->pengembalian) {
+            abort(404, 'Nota pengembalian hanya tersedia untuk peminjaman yang sudah dikembalikan.');
+        }
+
+        return view('admin.peminjaman.nota', [
+            'peminjaman' => $peminjaman,
+            'pengembalian' => $peminjaman->pengembalian,
+        ]);
     }
 }
